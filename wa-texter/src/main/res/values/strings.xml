@@ -1,0 +1,4 @@
+<resources>
+    <string name="app_name">WA Texter</string>
+    <string name="a11y_desc">Lets WA Texter type each word and press Send in WhatsApp, so your message goes out one word at a time. It only acts while WhatsApp is open.</string>
+</resources>
