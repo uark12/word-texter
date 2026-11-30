@@ -1,0 +1,4 @@
+<resources>
+    <string name="app_name">RCS Texter</string>
+    <string name="a11y_desc">Lets RCS Texter type each word and press Send in your messaging app, so your message goes out one word at a time over RCS. It only acts while your messaging app is open.</string>
+</resources>

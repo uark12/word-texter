@@ -18,11 +18,12 @@ jobs:
         with:
           gradle-version: '8.7'
       - name: Build debug APKs
-        run: gradle :app:assembleDebug :wa-assistant:assembleDebug --no-daemon
+        run: gradle :app:assembleDebug :wa-assistant:assembleDebug :rcs-texter:assembleDebug --no-daemon
       - name: Collect APKs
         run: |
           cp app/build/outputs/apk/debug/app-debug.apk WordTexter.apk
           cp wa-assistant/build/outputs/apk/debug/wa-assistant-debug.apk WAAssistant.apk
+          cp rcs-texter/build/outputs/apk/debug/rcs-texter-debug.apk RCSTexter.apk
       - uses: actions/upload-artifact@v4
         with:
           name: apks
@@ -35,3 +36,4 @@ jobs:
           files: |
             WordTexter.apk
             WAAssistant.apk
+            RCSTexter.apk
