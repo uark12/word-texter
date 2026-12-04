@@ -27,6 +27,10 @@ public final class Checker {
     public static final class Alert {
         public String title, text, buyUrl, openUrl, buyLabel = "BUY NOW";
         public int notifId;
+        /** Open the BUY link by itself (if the user has auto-open on). */
+        public boolean autoOpen = true;
+        /** Keep ringing until looked at. */
+        public boolean insistent = true;
     }
 
     public static final class Result {
@@ -189,7 +193,11 @@ public final class Checker {
             if (firstAvail == null && v.optBoolean("available")) firstAvail = v;
         }
         if (chosen == null) chosen = firstAvail != null ? firstAvail : vs.getJSONObject(0);
-        boolean avail = chosen.optBoolean("available");
+        boolean inStock = chosen.optBoolean("available");
+        double max = w.optDouble("maxPrice", 0);
+        double each = chosen.optLong("price") / 100.0;
+        boolean tooDear = inStock && max > 0 && each > max + 0.001;
+        boolean avail = inStock && !tooDear;
 
         Result r = new Result();
         r.title = p.optString("title");
@@ -198,7 +206,9 @@ public final class Checker {
         int qty = Math.max(1, w.optInt("qty", 1));
         r.buyUrl = origin + "/cart/" + chosen.optLong("id") + ":" + qty;
         String price = Rules.pence(chosen.optLong("price"));
-        r.status = avail ? "IN STOCK at " + price + ". Tap BUY" : "Sold out / not live yet (" + price + ")";
+        r.status = avail ? "IN STOCK at " + price + ". Tap BUY"
+                : tooDear ? "In stock but " + price + ", over your " + Rules.money(max) + " max. Waiting for a cheaper price"
+                : "Sold out / not live yet (" + price + ")";
         r.level = avail ? Store.LEVEL_LIVE : Store.LEVEL_WAITING;
 
         if (avail && !w.optBoolean("wasAvailable", false)) {
@@ -226,7 +236,8 @@ public final class Checker {
         if (seen == null) seen = new JSONObject();
 
         int pages = baseline ? 12 : deep ? 5 : 1;
-        int matches = 0, inStock = 0;
+        int matches = 0, inStock = 0, overMax = 0;
+        double max = w.optDouble("maxPrice", 0);
         Result r = new Result();
 
         for (int page = 1; page <= pages; page++) {
@@ -254,7 +265,10 @@ public final class Checker {
                     for (int j = 0; j < vs.length(); j++) {
                         JSONObject v = vs.getJSONObject(j);
                         if (first == null) first = v;
-                        if (buyable == null && v.optBoolean("available")) buyable = v;
+                        if (buyable == null && v.optBoolean("available")) {
+                            if (max > 0 && Rules.parsePrice(v.optString("price")) > max + 0.001) overMax++;
+                            else buyable = v;
+                        }
                     }
                 }
                 boolean avail = buyable != null;
@@ -282,9 +296,11 @@ public final class Checker {
                     a.buyUrl = origin + "/cart/" + v.optLong("id") + ":" + qty;
                 } else {
                     a.title = "NEW LISTING: " + title;
-                    a.text = "Just listed at " + Rules.host(origin) + " but not buyable yet. I'll alert again the second it is.";
+                    a.text = "Just listed at " + Rules.host(origin) + " but not buyable yet"
+                            + (max > 0 ? " at or under " + Rules.money(max) : "") + ". I'll alert again the second it is.";
                     a.buyUrl = productUrl;
                     a.buyLabel = "OPEN";
+                    a.autoOpen = false;
                 }
                 r.alerts.add(a);
             }
@@ -296,7 +312,9 @@ public final class Checker {
         Store.saveShopMemory(ctx, id, mem);
 
         r.status = (baseline ? "Ready. " : "") + matches + " matching listing" + (matches == 1 ? "" : "s")
-                + ", " + inStock + " in stock now. Alerts for anything new or restocked";
+                + ", " + inStock + " in stock now" + (max > 0 ? " at or under " + Rules.money(max) : "")
+                + (overMax > 0 ? " (" + overMax + " in stock but over your max)" : "")
+                + ". Alerts for anything new or restocked";
         r.level = Store.LEVEL_WAITING;
         r.buyUrl = origin + "/search?q=" + URLEncoder.encode(firstPhrase(keywords), "UTF-8");
         return r;

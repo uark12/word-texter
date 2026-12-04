@@ -37,6 +37,18 @@ public final class Store {
     public static boolean running(Context c) { return prefs(c).getBoolean("running", false); }
     public static void setRunning(Context c, boolean on) { prefs(c).edit().putBoolean("running", on).apply(); }
 
+    // ---- speed settings ----
+    /** Open checkout by itself the moment something drops. */
+    public static boolean autoOpen(Context c) { return prefs(c).getBoolean("auto_open", true); }
+    /** Add ?payment=shop_pay to Shopify checkout links. */
+    public static boolean shopPay(Context c) { return prefs(c).getBoolean("shop_pay", true); }
+    /** Open links in Chrome (where the user is signed in) rather than another browser. */
+    public static boolean useChrome(Context c) { return prefs(c).getBoolean("use_chrome", true); }
+    public static void setFlag(Context c, String key, boolean on) { prefs(c).edit().putBoolean(key, on).apply(); }
+
+    /** How long around a set drop time to check at top speed. */
+    public static final long BURST_BEFORE_MS = 30_000, BURST_AFTER_MS = 15 * 60_000;
+
     // ---- watches ----
     public static synchronized List<JSONObject> watches(Context c) {
         List<JSONObject> out = new ArrayList<>();

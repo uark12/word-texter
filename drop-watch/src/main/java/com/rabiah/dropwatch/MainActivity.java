@@ -2,6 +2,8 @@ package com.rabiah.dropwatch;
 
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.app.DatePickerDialog;
+import android.app.TimePickerDialog;
 import android.app.NotificationManager;
 import android.content.Intent;
 import android.content.pm.PackageManager;
@@ -20,6 +22,7 @@ import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.Button;
+import android.widget.CheckBox;
 import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
@@ -29,7 +32,11 @@ import android.widget.Toast;
 
 import org.json.JSONObject;
 
+import java.text.SimpleDateFormat;
+import java.util.Calendar;
+import java.util.Date;
 import java.util.HashMap;
+import java.util.Locale;
 import java.util.List;
 import java.util.Map;
 
@@ -43,6 +50,7 @@ public class MainActivity extends Activity {
     private final Map<Integer, TextView[]> statusViews = new HashMap<>();
     private String listSignature = "";
     private String sharedLink = "";
+    private long addDropAt = 0;
 
     private final Runnable refresher = new Runnable() {
         @Override public void run() {
@@ -165,6 +173,8 @@ public class MainActivity extends Activity {
             content.addView(button("Allow background running", v -> fixBattery()));
         }
 
+        buildSpeedSettings();
+
         List<JSONObject> ws = Store.watches(this);
         listSignature = signature(ws);
         if (ws.isEmpty()) {
@@ -174,6 +184,38 @@ public class MainActivity extends Activity {
 
         content.addView(note("\nBefore a drop: sign in to each shop in Chrome and set up Google Pay or Shop Pay there. "
                 + "Then BUY on an alert lands you on checkout and it's one more tap to pay."));
+    }
+
+    private void buildSpeedSettings() {
+        content.addView(label("Speed"));
+        CheckBox auto = check("Open checkout by itself the moment something drops", Store.autoOpen(this));
+        auto.setOnCheckedChangeListener((b, on) -> { Store.setFlag(this, "auto_open", on); showTab(0); });
+        content.addView(auto);
+        if (Store.autoOpen(this) && !Alerts.canOpenFromBackground(this)) {
+            content.addView(status("To open checkout even while you're using another app, allow \"Display over other apps\". "
+                    + "Without it, checkout opens when you unlock the phone or tap the alert.", false));
+            content.addView(button("Allow display over other apps", v -> {
+                try {
+                    startActivity(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:" + getPackageName())));
+                } catch (Exception e) { toast("Find Drop Watch in Settings > Apps > Special access > Display over other apps"); }
+            }));
+            if (!Alerts.canUseFullScreen(this)) {
+                content.addView(status("Also allow full-screen alerts, so a drop can wake the screen.", false));
+                content.addView(button("Allow full-screen alerts", v -> {
+                    try {
+                        startActivity(new Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT, Uri.parse("package:" + getPackageName())));
+                    } catch (Exception e) { toast("Find Drop Watch in Settings > Apps > Special access > Full-screen notifications"); }
+                }));
+            }
+        }
+        CheckBox pay = check("Go straight to Shop Pay on Shopify shops (one-tap pay)", Store.shopPay(this));
+        pay.setOnCheckedChangeListener((b, on) -> Store.setFlag(this, "shop_pay", on));
+        content.addView(pay);
+        if (Alerts.hasChrome(this)) {
+            CheckBox chrome = check("Open links in Chrome (where you're signed in)", Store.useChrome(this));
+            chrome.setOnCheckedChangeListener((b, on) -> Store.setFlag(this, "use_chrome", on));
+            content.addView(chrome);
+        }
     }
 
     private View card(JSONObject w) {
@@ -204,8 +246,12 @@ public class MainActivity extends Activity {
                 : Store.TYPE_SHOP.equals(type) ? "Whole shop: " + w.optString("keywords")
                 : "Page watch";
         int qty = w.optInt("qty", 1);
+        double max = w.optDouble("maxPrice", 0);
+        long dropAt = w.optLong("dropAt", 0);
         TextView sub = small(Rules.host(w.optString("url")) + " · " + kind + " · every " + w.optInt("interval", 10) + "s"
-                + (qty > 1 ? " · qty " + qty : "") + (paused ? " · PAUSED" : ""));
+                + (qty > 1 ? " · qty " + qty : "") + (max > 0 ? " · max " + Rules.money(max) : "")
+                + (dropAt > 0 ? " · drop " + new SimpleDateFormat("EEE d MMM HH:mm", Locale.UK).format(new Date(dropAt)) : "")
+                + (paused ? " · PAUSED" : ""));
         card.addView(sub);
 
         TextView st = new TextView(this);
@@ -249,6 +295,11 @@ public class MainActivity extends Activity {
         String t = last == 0 ? "" : "Last checked " + ago(now - last);
         long back = w.optLong("backoffUntil", 0);
         if (back > now) t += " · next try in " + ago(back - now).replace(" ago", "");
+        long dropAt = w.optLong("dropAt", 0);
+        if (dropAt > 0 && now < dropAt + Store.BURST_AFTER_MS) {
+            boolean burst = now >= dropAt - Store.BURST_BEFORE_MS;
+            t += (t.isEmpty() ? "" : " · ") + "Drop " + Rules.until(dropAt - now) + (burst ? " · FAST CHECKS ON" : "");
+        }
         checked.setText(t);
     }
 
@@ -286,7 +337,7 @@ public class MainActivity extends Activity {
         String url = Store.TYPE_SHOP.equals(w.optString("type"))
                 ? w.optString("buyUrl", w.optString("url"))
                 : w.optString("url");
-        try { startActivity(Alerts.view(url)); }
+        try { startActivity(Alerts.view(this, url)); }
         catch (Exception e) { toast("No browser found to open " + url); }
     }
 
@@ -295,7 +346,9 @@ public class MainActivity extends Activity {
         if (w == null) return;
         if (!notificationsAllowed()) { toast("Turn notifications on first"); fixNotifications(); return; }
         Alerts.test(this, w);
-        toast("Test alert sent. Pull down your notifications and try the button.");
+        toast(Store.autoOpen(this)
+                ? "Test alert sent. Checkout should open by itself (or when you unlock)."
+                : "Test alert sent. Pull down your notifications and try the button.");
     }
 
     private void checkNow(int id) {
@@ -395,6 +448,22 @@ public class MainActivity extends Activity {
         nums.addView(iBox, weight());
         content.addView(nums);
 
+        content.addView(label("Max price each, £ (optional)"));
+        EditText maxP = edit("", "e.g. 54.99 for RRP. Alerts only at or under this");
+        maxP.setInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL);
+        content.addView(maxP);
+        content.addView(small("Works on one-tap (Shopify) shops. Stops alerts for scalper-priced listings."));
+
+        content.addView(label("Drop time (optional, if the shop has announced one)"));
+        TextView dropLabel = small(addDropAt == 0 ? "Not set" : fmtDrop(addDropAt));
+        content.addView(dropLabel);
+        LinearLayout dropRow = row();
+        dropRow.addView(smallButton("Set drop time", v -> pickDropTime(dropLabel)), weight());
+        dropRow.addView(smallButton("Clear", v -> { addDropAt = 0; dropLabel.setText("Not set"); }), weight());
+        content.addView(dropRow);
+        content.addView(small("1-minute warning, checks every 2 seconds from 30s before to 15 minutes after, "
+                + "and pages without one-tap checkout open by themselves at the time."));
+
         TextView pageHead = label("Only used for shops without one-tap checkout (Pokémon Center, Smyths, Argos, Amazon…)");
         pageHead.setPadding(0, dp(18), 0, 0);
         content.addView(pageHead);
@@ -418,6 +487,8 @@ public class MainActivity extends Activity {
             int sec = parseInt(every.getText().toString(), 10);
             String outT = out.getText().toString().trim();
             String inT = in.getText().toString().trim();
+            double maxPrice = Rules.parsePrice(maxP.getText().toString());
+            long dropAt = addDropAt;
             android.content.Context app = getApplicationContext();
             new Thread(() -> {
                 String msg;
@@ -434,6 +505,8 @@ public class MainActivity extends Activity {
                     w.put("id", id);
                     if (!nm.isEmpty()) w.put("name", nm);
                     w.put("qty", q);
+                    if (maxPrice > 0) w.put("maxPrice", maxPrice);
+                    if (dropAt > System.currentTimeMillis() - Store.BURST_AFTER_MS) w.put("dropAt", dropAt);
                     w.put("interval", Math.max(min, Math.min(3600, sec)));
                     if (Store.TYPE_PAGE.equals(type)) {
                         w.put("outText", outT);
@@ -461,6 +534,7 @@ public class MainActivity extends Activity {
                     if (added != null) {
                         new AlertDialog.Builder(this).setMessage(m).setPositiveButton("OK", null).show();
                         sharedLink = "";
+                        addDropAt = 0;
                         showTab(0);
                         new Thread(() -> Runner.run(app, added, false)).start();
                     }
@@ -469,6 +543,25 @@ public class MainActivity extends Activity {
         });
         content.addView(add);
         content.addView(progress);
+    }
+
+    private void pickDropTime(TextView label) {
+        Calendar cal = Calendar.getInstance();
+        if (addDropAt > 0) cal.setTimeInMillis(addDropAt);
+        new DatePickerDialog(this, (dp, y, m, d) -> {
+            new TimePickerDialog(this, (tp, h, min) -> {
+                Calendar c = Calendar.getInstance();
+                c.set(y, m, d, h, min, 0);
+                c.set(Calendar.MILLISECOND, 0);
+                addDropAt = c.getTimeInMillis();
+                label.setText(fmtDrop(addDropAt));
+            }, cal.get(Calendar.HOUR_OF_DAY), cal.get(Calendar.MINUTE), true).show();
+        }, cal.get(Calendar.YEAR), cal.get(Calendar.MONTH), cal.get(Calendar.DAY_OF_MONTH)).show();
+    }
+
+    private static String fmtDrop(long t) {
+        return new SimpleDateFormat("EEE d MMM yyyy, HH:mm", Locale.UK).format(new Date(t))
+                + " (" + Rules.until(t - System.currentTimeMillis()) + ")";
     }
 
     // ------------------------------------------------------------------ log tab
@@ -574,6 +667,14 @@ public class MainActivity extends Activity {
         t.setTextColor(good ? 0xFF1B7F2A : 0xFFB26A00);
         t.setPadding(0, dp(8), 0, dp(4));
         return t;
+    }
+
+    private CheckBox check(String text, boolean on) {
+        CheckBox c = new CheckBox(this);
+        c.setText(text);
+        c.setChecked(on);
+        c.setTextSize(15);
+        return c;
     }
 
     private EditText edit(String value, String hint) {

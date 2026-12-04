@@ -107,15 +107,45 @@ public class WatchService extends Service {
                 if (w.optBoolean("paused")) continue;
                 active++;
                 int id = w.optInt("id");
+                boolean page = Store.TYPE_PAGE.equals(w.optString("type"));
+
+                // Set drop time: warn a minute before, open the page at the time (non-Shopify
+                // shops), and check at top speed from 30s before until 15 minutes after.
+                long dropAt = w.optLong("dropAt", 0);
+                boolean burst = false;
+                if (dropAt > 0) {
+                    burst = now >= dropAt - Store.BURST_BEFORE_MS && now <= dropAt + Store.BURST_AFTER_MS;
+                    if (!w.optBoolean("warned") && now >= dropAt - 60_000 && now < dropAt) {
+                        Store.update(this, id, x -> x.put("warned", true));
+                        Alerts.reminder(this, w);
+                        Store.log(this, "⏰ Drop in 1 minute: " + Runner.label(w));
+                    }
+                    if (!w.optBoolean("dropOpened") && now >= dropAt && now < dropAt + 5 * 60_000) {
+                        Store.update(this, id, x -> x.put("dropOpened", true));
+                        if (page) Alerts.dropTime(this, w);
+                        Store.log(this, "⏰ Drop time: " + Runner.label(w));
+                    }
+                    if (burst) {
+                        Long due = nextDue.get(id);
+                        long fast = (page ? 10 : 2) * 1000L;
+                        if (due != null && due - now > fast) nextDue.put(id, now); // speed up straight away
+                    }
+                }
+
                 Long due = nextDue.get(id);
                 if (due != null && now < due) continue;
-                if (now < w.optLong("backoffUntil", 0)) continue;
+                long back = w.optLong("backoffUntil", 0);
+                // during a drop, a shop that pushes back gets at most a 20s breather
+                if (burst) back = Math.min(back, w.optLong("lastChecked", 0) + 20_000);
+                if (now < back) continue;
                 if (Runner.isBusy(id)) continue;
 
                 int n = count.merge(id, 1, Integer::sum);
                 boolean deep = n % 6 == 0;
-                int min = Store.TYPE_PAGE.equals(w.optString("type")) ? 30 : 5;
-                long interval = Math.max(min, w.optInt("interval", 10)) * 1000L;
+                int min = page ? 30 : 5;
+                long interval = burst
+                        ? (page ? 10_000L : 2_000L)
+                        : Math.max(min, w.optInt("interval", 10)) * 1000L;
                 // a little random spread so checks don't look robotic or bunch up
                 nextDue.put(id, now + (long) (interval * (0.85 + 0.3 * rnd.nextDouble())));
                 pool.execute(() -> {

@@ -111,9 +111,39 @@ public final class Rules {
         return true;
     }
 
+    /** "49.99" or "£49.99" -> 49.99; anything unreadable -> 0. */
+    public static double parsePrice(String s) {
+        if (s == null) return 0;
+        String t = s.replaceAll("[^0-9.]", "");
+        if (t.isEmpty()) return 0;
+        try { return Double.parseDouble(t); } catch (NumberFormatException e) { return 0; }
+    }
+
+    public static String money(double v) {
+        return "£" + String.format(Locale.UK, "%.2f", v);
+    }
+
     /** Shopify .js prices are in pence: 4999 -> "49.99". */
     public static String pence(long minor) {
         return String.format(Locale.UK, "%d.%02d", minor / 100, Math.abs(minor % 100));
+    }
+
+    /** Shopify cart links can jump straight into Shop Pay with ?payment=shop_pay. */
+    public static String withShopPay(String url) {
+        if (url == null || !url.contains("/cart/") || url.contains("payment=")) return url;
+        return url + (url.contains("?") ? "&" : "?") + "payment=shop_pay";
+    }
+
+    /** "in 2h 5m", "in 40s", "2m ago" for a drop time. */
+    public static String until(long ms) {
+        boolean past = ms < 0;
+        long s = Math.abs(ms) / 1000;
+        String t;
+        if (s < 60) t = s + "s";
+        else if (s < 3600) t = (s / 60) + "m " + (s % 60) + "s";
+        else if (s < 86400) t = (s / 3600) + "h " + ((s % 3600) / 60) + "m";
+        else t = (s / 86400) + "d " + ((s % 86400) / 3600) + "h";
+        return past ? t + " ago" : "in " + t;
     }
 
     public static String host(String url) {
